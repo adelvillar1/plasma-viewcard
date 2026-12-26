@@ -1,0 +1,273 @@
+/// Callout layout and drawing: chrome culling, pill-side or ten-slot candidate
+/// placement, anchor markers (halo, keyline ring, gap, ink dot; optional ring
+/// class), highlighted ring, 6-segment leader and text pill. Pure layout is
+/// separate from the view adapter so it can be fixture-tested headless.
+namespace viewcard
+
+/// Marker geometry constants (points), matching the reference overlay.
+/// Highlight ring diameter (14 px, centred on the anchor).
+pub const MARKER_HI: f32 = 14.0
+/// Dark halo diameter behind the anchor marker (10.8 px).
+pub const MARKER_HALO: f32 = 10.8
+/// Light keyline ring diameter (8.4 px).
+pub const MARKER_KEYLINE: f32 = 8.4
+/// Dark gap diameter between keyline and ink dot (6.4 px).
+pub const MARKER_GAP: f32 = 6.4
+/// Ink dot diameter (4.2 px).
+pub const MARKER_INK: f32 = 4.2
+/// Ring-class outer ring diameter (9.6 px).
+pub const MARKER_RING: f32 = 9.6
+/// Ring-class inner hole diameter (4.4 px).
+pub const MARKER_RING_IN: f32 = 4.4
+/// Number of dashed leader segments.
+pub const LEADER_SEGMENTS: u64 = 6u64
+/// Leader dash size (1.5 px square, centred on the segment sample point).
+pub const LEADER_W: f32 = 1.5
+
+/// Pure callout layout. Processes `projected` in input order (caller sorts by
+/// its priority), skipping callouts whose 12×12 anchor box collides with a
+/// `ChromeRect` (using `rule.chrome_pad`). For each remaining callout tries
+/// `PillSide` (up-right then up-left) or `CandidateSlots` (up to ten
+/// candidates around the anchor, alternating sides on odd indices when
+/// `rule.alternate_sides`), accepting the first candidate that fits
+/// `[min_x..max_x] × [min_y..max_y]`, misses every chrome rect, does not
+/// collide with a placed pill (`gap`), a placed anchor or an all-anchor point
+/// (`dot_pad`/`anchor_pad`), and — in `PillSide` mode — does not cover its own
+/// anchor's previous pill relation. A highlighted callout with no fitting
+/// candidate is forced into the primary candidate when `rule.always_place_hi`.
+/// Returns placed callouts in input order.
+pub fn layout_callouts(projected: [Callout], chrome: [ChromeRect], rule: SlotRule) -> Vec<PlacedCallout> {
+    let out = Vec.with_capacity<PlacedCallout>(projected.len())
+    let boxes = Vec.with_capacity<LabelBox>(projected.len())
+    let dots_x = Vec.with_capacity<f32>(projected.len())
+    let dots_y = Vec.with_capacity<f32>(projected.len())
+    let anchors_x = Vec.with_capacity<f32>(projected.len())
+    let anchors_y = Vec.with_capacity<f32>(projected.len())
+    for c in projected {
+        anchors_x.push(c.x)
+        anchors_y.push(c.y)
+    }
+    let is_slots = rule.kind is SlotKind.CandidateSlots
+    let max_tries: u64 = if is_slots { 10u64 } else { 2u64 }
+    let index = 0u64
+    for c in projected {
+        let anchor = callout_anchor_box(c.x, c.y)
+        if callout_chrome_blocked(anchor, chrome, rule.chrome_pad) {
+            index += 1u64
+            continue
+        }
+        let mut_ok = false
+        let mut_left = false
+        let mut_chosen = LabelBox.new(0.0, 0.0, 0.0, 0.0)
+        let mut_tries = 0u64
+        while mut_tries < max_tries && !mut_ok {
+            let bx = if is_slots {
+                let slot = callout_slot_index(index, mut_tries, rule.alternate_sides)
+                callout_slot_box(c.x, c.y, c.name.clone(), slot, rule)
+            } else {
+                callout_pill_box(c.x, c.y, c.name.clone(), mut_tries == 1u64, rule)
+            }
+            if candidate_fits(c, bx, boxes.view_of(), dots_x.view_of(), dots_y.view_of(), anchors_x.view_of(), anchors_y.view_of(), chrome, rule) {
+                mut_ok = true
+                mut_chosen = bx
+                if is_slots {
+                    mut_left = bx.x + bx.w * 0.5 < c.x
+                } else {
+                    mut_left = mut_tries == 1u64
+                }
+            }
+            mut_tries += 1u64
+        }
+        if !mut_ok && rule.always_place_hi && c.hi {
+            if is_slots {
+                mut_chosen = callout_slot_box(c.x, c.y, c.name.clone(), 0u64, rule)
+                mut_left = mut_chosen.x + mut_chosen.w * 0.5 < c.x
+            } else {
+                mut_chosen = callout_pill_box(c.x, c.y, c.name.clone(), false, rule)
+                mut_left = false
+            }
+            mut_ok = true
+        }
+        if mut_ok {
+            boxes.push(mut_chosen)
+            dots_x.push(c.x)
+            dots_y.push(c.y)
+            let leader = callout_leader(rule.kind, c.x, c.y, mut_chosen, mut_left)
+            out.push(PlacedCallout {
+                name: c.name.clone(),
+                cls: c.cls.clone(),
+                pri: c.pri,
+                hi: c.hi,
+                x: c.x,
+                y: c.y,
+                box: mut_chosen,
+                left: mut_left,
+                leader: leader
+            })
+        }
+        index += 1u64
+    }
+    out
+}
+
+/// Candidate acceptance test: bounds, chrome, placed pills, placed dots, own
+/// anchor against placed pills (PillSide only), and optional all-anchor check.
+priv fn candidate_fits(
+    c: Callout,
+    bx: LabelBox,
+    boxes: [LabelBox],
+    dots_x: [f32],
+    dots_y: [f32],
+    anchors_x: [f32],
+    anchors_y: [f32],
+    chrome: [ChromeRect],
+    rule: SlotRule
+) -> bool {
+    if bx.x < rule.min_x || bx.x + bx.w > rule.max_x || bx.y < rule.min_y || bx.y + bx.h > rule.max_y {
+        return false
+    }
+    if callout_chrome_blocked(bx, chrome, rule.chrome_pad) {
+        return false
+    }
+    let bi = 0u64
+    while bi < boxes.len() {
+        let pb = boxes[bi]
+        if callout_box_hit(bx, pb, rule.gap) { return false }
+        if !(rule.kind is SlotKind.CandidateSlots) && callout_point_in(c.x, c.y, pb, rule.dot_pad) { return false }
+        bi += 1u64
+    }
+    let di = 0u64
+    while di < dots_x.len() {
+        if callout_point_in(dots_x[di], dots_y[di], bx, rule.dot_pad) { return false }
+        di += 1u64
+    }
+    if rule.block_all_anchors {
+        let qi = 0u64
+        while qi < anchors_x.len() {
+            if callout_point_in(anchors_x[qi], anchors_y[qi], bx, rule.anchor_pad) { return false }
+            qi += 1u64
+        }
+    }
+    true
+}
+
+/// Style bundle for `draw_callouts`, supplied by the caller. Each field is a
+/// `ui.Style`; pill styles need bg/border/radius/pad, text styles need
+/// color/font, dot/leader styles need bg/radius. `ring_cls` and `alt_cls` are
+/// optional class tags (empty string disables): `ring_cls` draws a ring
+/// marker instead of the ink dot (pill/text/leader use the `*_ring` styles);
+/// `alt_cls` selects `pill_alt`/`text_alt` (marker stays the ink dot).
+pub struct CalloutStyles {
+    pub pill: ui.Style,
+    pub pill_alt: ui.Style,
+    pub pill_ring: ui.Style,
+    pub pill_hi: ui.Style,
+    pub text: ui.Style,
+    pub text_alt: ui.Style,
+    pub text_ring: ui.Style,
+    pub text_hi: ui.Style,
+    pub dot_halo: ui.Style,
+    pub dot_keyline: ui.Style,
+    pub dot_gap: ui.Style,
+    pub dot_ink: ui.Style,
+    pub dot_hi: ui.Style,
+    pub dot_ring: ui.Style,
+    pub dot_ring_inner: ui.Style,
+    pub leader: ui.Style,
+    pub leader_ring: ui.Style,
+    pub ring_cls: str,
+    pub alt_cls: str
+}
+
+/// Absolutely place a fixed-size rounded rect at canvas coordinates inside
+/// the enclosing full-fill panel (pad + Start/Start zstack wrapper).
+priv fn place_marker<Msg>(mut v: ui.View<Msg>, key: str, x: f32, y: f32, w: f32, h: f32, st: ui.StyleId) {
+    let g = v.open_col(key, ui.Box {
+        w: .Fill,
+        h: .Fill,
+        justify: .Start,
+        align: .Start,
+        pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0, specified: true }
+    })
+    defer v.end(move g)
+    v.rect("${key}_r", ui.Box { style: st, w: .Fixed { pt: w }, h: .Fixed { pt: h } })
+}
+
+/// Draw placed callouts inside the enclosing fixed panel (canvas pixels):
+/// per callout, six leader dashes, optional hi ring, anchor marker (halo +
+/// keyline ring + gap + ink dot, or ring + inner hole for `ring_cls`), and the
+/// dark pill with its text. Nodes are non-interactive (no handlers), so they
+/// never become hit targets. `key` prefixes all node ids (`<key>_<i>_…`).
+pub fn draw_callouts<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    placed: [PlacedCallout],
+    styles: CalloutStyles
+) {
+    let pill = v.style(styles.pill.clone())
+    let pill_alt = v.style(styles.pill_alt.clone())
+    let pill_ring = v.style(styles.pill_ring.clone())
+    let pill_hi = v.style(styles.pill_hi.clone())
+    let text_st = v.style(styles.text.clone())
+    let text_alt = v.style(styles.text_alt.clone())
+    let text_ring = v.style(styles.text_ring.clone())
+    let text_hi = v.style(styles.text_hi.clone())
+    let dot_halo = v.style(styles.dot_halo.clone())
+    let dot_keyline = v.style(styles.dot_keyline.clone())
+    let dot_gap = v.style(styles.dot_gap.clone())
+    let dot_ink = v.style(styles.dot_ink.clone())
+    let dot_hi = v.style(styles.dot_hi.clone())
+    let dot_ring = v.style(styles.dot_ring.clone())
+    let dot_ring_in = v.style(styles.dot_ring_inner.clone())
+    let lead = v.style(styles.leader.clone())
+    let lead_ring = v.style(styles.leader_ring.clone())
+    let ring_cls = styles.ring_cls.clone()
+    let alt_cls = styles.alt_cls.clone()
+    let i = 0u64
+    while i < placed.len() {
+        let p = placed[i]
+        let is_ring = ring_cls.len() > 0u64 && p.cls == ring_cls
+        let is_alt = alt_cls.len() > 0u64 && p.cls == alt_cls
+        let lst = if is_ring { lead_ring } else { lead }
+        let k = 0u64
+        while k < LEADER_SEGMENTS {
+            let t = (k.to_f32() + 0.5) / LEADER_SEGMENTS.to_f32()
+            let px = p.leader.sx + (p.leader.tx - p.leader.sx) * t
+            let py = p.leader.sy + (p.leader.ty - p.leader.sy) * t
+            place_marker(mut v, "${key}_${i}_ld_${k}", px - LEADER_W * 0.5, py - LEADER_W * 0.5, LEADER_W, LEADER_W, lst)
+            k += 1u64
+        }
+        if p.hi {
+            place_marker(mut v, "${key}_${i}_dot_hi", p.x - 7.0, p.y - 7.0, MARKER_HI, MARKER_HI, dot_hi)
+        }
+        place_marker(mut v, "${key}_${i}_dot_bg", p.x - 5.4, p.y - 5.4, MARKER_HALO, MARKER_HALO, dot_halo)
+        if is_ring {
+            place_marker(mut v, "${key}_${i}_dot_ring", p.x - 4.8, p.y - 4.8, MARKER_RING, MARKER_RING, dot_ring)
+            place_marker(mut v, "${key}_${i}_dot_in", p.x - 2.2, p.y - 2.2, MARKER_RING_IN, MARKER_RING_IN, dot_ring_in)
+        } else {
+            place_marker(mut v, "${key}_${i}_dot_key", p.x - 4.2, p.y - 4.2, MARKER_KEYLINE, MARKER_KEYLINE, dot_keyline)
+            place_marker(mut v, "${key}_${i}_dot_gap", p.x - 3.2, p.y - 3.2, MARKER_GAP, MARKER_GAP, dot_gap)
+            place_marker(mut v, "${key}_${i}_dot", p.x - 2.1, p.y - 2.1, MARKER_INK, MARKER_INK, dot_ink)
+        }
+        let mut_pst = pill
+        let mut_tst = text_st
+        if is_alt { mut_pst = pill_alt; mut_tst = text_alt }
+        if is_ring { mut_pst = pill_ring; mut_tst = text_ring }
+        if p.hi { mut_pst = pill_hi; mut_tst = text_hi }
+        let pst = mut_pst
+        let tst = mut_tst
+        let bx = p.box
+        let g = v.open_col("${key}_${i}", ui.Box {
+            w: .Fill,
+            h: .Fill,
+            justify: .Start,
+            align: .Start,
+            pad: ui.Insets { left: bx.x, top: bx.y, right: 0.0, bottom: 0.0, specified: true }
+        })
+        let pg = v.open_row("pill", ui.Box { style: pst, w: .Hug, h: .Hug, gap: 0.0 })
+        v.text("t", p.name.clone(), tst)
+        v.end(move pg)
+        v.end(move g)
+        i += 1u64
+    }
+}

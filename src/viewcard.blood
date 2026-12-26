@@ -1,0 +1,296 @@
+/// viewcard — generic modal view-card toolkit for `pkg/ui`: a scrim +
+/// centred fixed panel shell (Escape / scrim close), corner/panel/kv/section
+/// helpers, standard widgets (segmented control, chips, clickable rows and
+/// cells whose click handler is attached to the container itself), and a
+/// screen-space callout overlay (anchor markers, 6-segment leaders, pills,
+/// chrome culling and slot/candidate declutter). No app or domain vocabulary:
+/// callers supply geometry, styles, tags and messages.
+namespace viewcard
+
+// ---------------------------------------------------------------- pill geometry
+
+/// Axis-aligned canvas box in `f32` screen pixels (top-left origin).
+@derive(Copy, Eq, Show)
+pub struct LabelBox {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32
+}
+
+/// Build a `LabelBox` from its top-left corner and extents.
+pub fn LabelBox.new(x: f32, y: f32, w: f32, h: f32) -> LabelBox {
+    LabelBox { x: x, y: y, w: w, h: h }
+}
+
+/// One projected callout candidate. `cls` is an opaque caller tag compared
+/// against `CalloutStyles.ring_cls` / `alt_cls`; `pri` is caller metadata
+/// (lower is higher priority in the reference projection, carried through
+/// unchanged — `layout_callouts` preserves the input order it is given).
+/// `hi` marks the highlighted/selected callout.
+pub struct Callout {
+    pub name: str,
+    pub cls: str,
+    pub x: f32,
+    pub y: f32,
+    pub pri: u32,
+    pub hi: bool
+}
+
+/// Build a non-highlighted callout at anchor `(x, y)`.
+pub fn Callout.new(name: str, cls: str, x: f32, y: f32, pri: u32) -> Callout {
+    Callout { name: name.clone(), cls: cls.clone(), x: x, y: y, pri: pri, hi: false }
+}
+
+/// Rectangle occupied by non-scene chrome (title block, close button, info
+/// panel, readout, controls, tabs) in canvas pixels.
+@derive(Copy, Eq, Show)
+pub struct ChromeRect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32
+}
+
+/// Build a `ChromeRect` from its top-left corner and extents.
+pub fn ChromeRect.new(x: f32, y: f32, w: f32, h: f32) -> ChromeRect {
+    ChromeRect { x: x, y: y, w: w, h: h }
+}
+
+/// Candidate-slot family used by `layout_callouts`.
+@derive(Copy, Eq, Show)
+pub enum SlotKind {
+    /// Up-right pill, flipped up-left on the second attempt.
+    PillSide
+    /// Up to ten candidate positions around the anchor (alternating sides
+    /// when `SlotRule.alternate_sides` is true).
+    CandidateSlots
+}
+
+/// Layout parameters for `layout_callouts`. Construct with
+/// `SlotRule.pill_side()` or `SlotRule.candidate_slots()` and override fields
+/// as needed.
+pub struct SlotRule {
+    pub kind: SlotKind,
+    /// Pill width estimate = `text_pad + byte_len(name) * char_w`.
+    pub text_pad: f32,
+    pub char_w: f32,
+    pub pill_h: f32,
+    /// Pill offset to the right / above the anchor for `.PillSide`.
+    pub dx: f32,
+    pub up: f32,
+    /// Gap tolerance between a candidate pill and an already-placed pill.
+    pub gap: f32,
+    /// Gap tolerance between a candidate pill and an anchor point.
+    pub dot_pad: f32,
+    /// Gap tolerance for the all-anchor exclusion check.
+    pub anchor_pad: f32,
+    /// Gap tolerance between a box and a chrome rectangle.
+    pub chrome_pad: f32,
+    /// Canvas bounds a pill must fit inside.
+    pub min_x: f32,
+    pub min_y: f32,
+    pub max_x: f32,
+    pub max_y: f32,
+    /// Also reject pills overlapping every projected anchor (not just placed
+    /// ones). Used by the candidate-slot mode.
+    pub block_all_anchors: bool,
+    /// Alternate first direction on odd label indices (candidate-slot mode).
+    pub alternate_sides: bool,
+    /// If no candidate fits and the callout is `hi`, place the primary
+    /// candidate anyway (the selected item must stay labelled).
+    pub always_place_hi: bool
+}
+
+/// Pill-side rule: up-right pill (up-left on attempt 2), 3 px pill gap,
+/// 5 px dot gap, 2 px chrome pad, 4 px frame margin.
+pub fn SlotRule.pill_side() -> SlotRule {
+    SlotRule {
+        kind: SlotKind.PillSide,
+        text_pad: 12.0,
+        char_w: 6.8,
+        pill_h: 26.0,
+        dx: 14.0,
+        up: 38.0,
+        gap: 3.0,
+        dot_pad: 5.0,
+        anchor_pad: 3.0,
+        chrome_pad: 2.0,
+        min_x: 4.0,
+        min_y: 4.0,
+        max_x: 1094.0,
+        max_y: 824.0,
+        block_all_anchors: false,
+        alternate_sides: false,
+        always_place_hi: true
+    }
+}
+
+/// Ten-around candidate rule: same pill size and pads, alternates the primary
+/// direction on odd indices, and blocks all projected anchors.
+pub fn SlotRule.candidate_slots() -> SlotRule {
+    SlotRule {
+        kind: SlotKind.CandidateSlots,
+        text_pad: 12.0,
+        char_w: 6.8,
+        pill_h: 26.0,
+        dx: 14.0,
+        up: 38.0,
+        gap: 3.0,
+        dot_pad: 5.0,
+        anchor_pad: 3.0,
+        chrome_pad: 2.0,
+        min_x: 4.0,
+        min_y: 4.0,
+        max_x: 1094.0,
+        max_y: 824.0,
+        block_all_anchors: true,
+        alternate_sides: true,
+        always_place_hi: true
+    }
+}
+
+/// Leader segment endpoints: start `(sx, sy)` beside the anchor, end
+/// `(tx, ty)` on the pill edge. Drawn as `LEADER_SEGMENTS` dashes by
+/// `draw_callouts`.
+@derive(Copy, Eq, Show)
+pub struct Leader {
+    pub sx: f32,
+    pub sy: f32,
+    pub tx: f32,
+    pub ty: f32
+}
+
+/// Layout result for one callout: anchor, chosen pill box, side flag and
+/// leader segment endpoints.
+pub struct PlacedCallout {
+    pub name: str,
+    pub cls: str,
+    pub pri: u32,
+    pub hi: bool,
+    pub x: f32,
+    pub y: f32,
+    pub box: LabelBox,
+    pub left: bool,
+    pub leader: Leader
+}
+
+/// Estimated pill width for `name`: `rule.text_pad + byte_len(name) * rule.char_w`.
+pub fn callout_pill_width(name: str, rule: SlotRule) -> f32 {
+    rule.text_pad + name.len().to_f32() * rule.char_w
+}
+
+/// Pill box for an anchor at `(x, y)`: up-right (`x + dx`, `y - up`) or
+/// up-left (`x - dx - w`) when `left` is true.
+pub fn callout_pill_box(x: f32, y: f32, name: str, left: bool, rule: SlotRule) -> LabelBox {
+    let w = callout_pill_width(name, rule)
+    let px = if left { x - rule.dx - w } else { x + rule.dx }
+    LabelBox { x: px, y: y - rule.up, w: w, h: rule.pill_h }
+}
+
+/// 12×12 box centred on an anchor (`x - 6, y - 6`), used for chrome culling of
+/// the anchor marker itself.
+pub fn callout_anchor_box(x: f32, y: f32) -> LabelBox {
+    LabelBox { x: x - 6.0, y: y - 6.0, w: 12.0, h: 12.0 }
+}
+
+/// Ten candidate pill boxes around an anchor. Slots 0/1 are the primary
+/// up-right / up-left positions; the rest fan out below/around:
+/// 0 `(x+dx, y-up)`, 1 `(x-dx-w, y-up)`,
+/// 2 `(x+dx, y+dx)`, 3 `(x-dx-w, y+dx)`,
+/// 4 `(x+dx+12, y-up-28)`, 5 `(x-dx-12-w, y-up-28)`,
+/// 6 `(x+dx+12, y+up+4)`, 7 `(x-dx-12-w, y+up+4)`,
+/// 8 `(x+dx+4, y-13)`, 9 `(x-dx-4-w, y-13)`. Out-of-range slots wrap mod 10.
+pub fn callout_slot_box(x: f32, y: f32, name: str, slot: u64, rule: SlotRule) -> LabelBox {
+    let w = callout_pill_width(name, rule)
+    let dx = rule.dx
+    let up = rule.up
+    let h = rule.pill_h
+    let s = slot % 10u64
+    if s == 0u64 { return LabelBox { x: x + dx, y: y - up, w: w, h: h } }
+    if s == 1u64 { return LabelBox { x: x - dx - w, y: y - up, w: w, h: h } }
+    if s == 2u64 { return LabelBox { x: x + dx, y: y + dx, w: w, h: h } }
+    if s == 3u64 { return LabelBox { x: x - dx - w, y: y + dx, w: w, h: h } }
+    if s == 4u64 { return LabelBox { x: x + dx + 12.0, y: y - up - 28.0, w: w, h: h } }
+    if s == 5u64 { return LabelBox { x: x - dx - 12.0 - w, y: y - up - 28.0, w: w, h: h } }
+    if s == 6u64 { return LabelBox { x: x + dx + 12.0, y: y + up + 4.0, w: w, h: h } }
+    if s == 7u64 { return LabelBox { x: x - dx - 12.0 - w, y: y + up + 4.0, w: w, h: h } }
+    if s == 8u64 { return LabelBox { x: x + dx + 4.0, y: y - 13.0, w: w, h: h } }
+    LabelBox { x: x - dx - 4.0 - w, y: y - 13.0, w: w, h: h }
+}
+
+/// Candidate attempt order for label index `index` (input position), attempt
+/// `0..10`. With `alternate_sides` false the order is 0,1,2…; with true, odd
+/// label indices try the alternate slot first (0↔1, 2↔3 … 8↔9).
+pub fn callout_slot_index(index: u64, attempt: u64, alternate_sides: bool) -> u64 {
+    if !alternate_sides { return attempt % 10u64 }
+    if index % 2u64 == 1u64 {
+        if attempt < 8u64 { return (attempt ^ 1u64) % 10u64 }
+        return (17u64 - attempt) % 10u64
+    }
+    attempt % 10u64
+}
+
+/// One-sided gap tolerance box collision matching the reference predicate:
+/// `a.x < b.x + b.w + pad && b.x < a.x + a.w + pad && a.y < b.y + b.h + pad &&
+/// b.y < a.y + a.h + pad`.
+pub fn callout_box_hit(a: LabelBox, b: LabelBox, pad: f32) -> bool {
+    a.x < b.x + b.w + pad && a.x + a.w + pad > b.x && a.y < b.y + b.h + pad && a.y + a.h + pad > b.y
+}
+
+/// True when `(x, y)` lies inside `b` expanded by `pad` on all sides.
+pub fn callout_point_in(x: f32, y: f32, b: LabelBox, pad: f32) -> bool {
+    x >= b.x - pad && x <= b.x + b.w + pad && y >= b.y - pad && y <= b.y + b.h + pad
+}
+
+/// True when `b` collides (with `pad`, `callout_box_hit` semantics) with any
+/// chrome rectangle. Uses `overlay.declutter` with a single candidate and the
+/// chrome rectangles as obstacles.
+pub fn callout_chrome_blocked(b: LabelBox, chrome: [ChromeRect], pad: f32) -> bool {
+    if chrome.len() == 0u64 { return false }
+    let obstacles = Vec.with_capacity<geom.Rect>(chrome.len())
+    for c in chrome {
+        obstacles.push(geom.Rect.new(c.x.to_f64(), c.y.to_f64(), c.w.to_f64(), c.h.to_f64()))
+    }
+    let item = overlay.RectItem.new(1u64, geom.Rect.new(b.x.to_f64(), b.y.to_f64(), b.w.to_f64(), b.h.to_f64()), 0)
+    let kept = overlay.declutter([item], obstacles.view_of(), pad.to_f64())
+    kept.len() == 0u64
+}
+
+/// Leader endpoints for an anchor `(x, y)`, chosen pill `box` and side flag.
+/// `.PillSide` runs from `(x ± 2.8, y - 2.8)` to the pill's bottom-left/right
+/// corner inset 1.5 px. `.CandidateSlots` starts 2.8 px radially toward the
+/// pill centre and ends clipped to the pill edge (1.5 px inset per axis).
+pub fn callout_leader(kind: SlotKind, x: f32, y: f32, box: LabelBox, left: bool) -> Leader {
+    let left0 = if kind is SlotKind.PillSide { left } else { box.x + box.w * 0.5 < x }
+    let mut_sx: f32 = if left0 { x - 2.8 } else { x + 2.8 }
+    let mut_sy: f32 = y - 2.8
+    let mut_tx: f32 = if left0 { box.x + box.w - 1.5 } else { box.x + 1.5 }
+    let mut_ty: f32 = box.y + box.h - 1.5
+    if kind is SlotKind.CandidateSlots {
+        let pcx = box.x + box.w * 0.5
+        let pcy = box.y + box.h * 0.5
+        let vx = pcx - x
+        let vy = pcy - y
+        let vl = std.f32.sqrt(vx * vx + vy * vy)
+        if vl > 1.0e-6 {
+            mut_sx = x + vx / vl * 2.8
+            mut_sy = y + vy / vl * 2.8
+        }
+        if x < box.x {
+            mut_tx = box.x + 1.5
+        } else if x > box.x + box.w {
+            mut_tx = box.x + box.w - 1.5
+        } else {
+            mut_tx = x
+        }
+        if y < box.y {
+            mut_ty = box.y + 1.5
+        } else if y > box.y + box.h {
+            mut_ty = box.y + box.h - 1.5
+        } else {
+            mut_ty = y
+        }
+    }
+    Leader { sx: mut_sx, sy: mut_sy, tx: mut_tx, ty: mut_ty }
+}

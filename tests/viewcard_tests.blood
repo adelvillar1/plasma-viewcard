@@ -1,0 +1,774 @@
+/// Contract, geometry-fixture and headless click-routing tests for viewcard.
+namespace viewcard
+
+// ---------------------------------------------------------------- messages & synth card
+
+@derive(Copy, Eq, Show)
+pub enum TMsg {
+    Close,
+    Preset(u64),
+    Chip(bool),
+    Extra,
+    Row(u64),
+    Cell(u64),
+    SurfaceDown(f32, f32),
+    SurfaceUp(f32, f32),
+    SurfaceWheel(f32)
+}
+
+priv fn msg_text(m: TMsg) -> str {
+    match m {
+        .Close => "Close".clone(),
+        .Preset(i) => "Preset(${i})".clone(),
+        .Chip(b) => if b { "Chip(true)".clone() } else { "Chip(false)".clone() },
+        .Extra => "Extra".clone(),
+        .Row(i) => "Row(${i})".clone(),
+        .Cell(i) => "Cell(${i})".clone(),
+        .SurfaceDown(x, y) => "SurfaceDown(${x},${y})".clone(),
+        .SurfaceUp(x, y) => "SurfaceUp(${x},${y})".clone(),
+        .SurfaceWheel(d) => "SurfaceWheel(${d})".clone()
+    }
+}
+
+pub struct Synth {
+    pub placed: Vec<PlacedCallout>,
+    pub callouts_on: bool,
+    pub last: str,
+    pub count: u64,
+    pub seq: str
+}
+
+fn Synth.new() -> Synth {
+    Synth {
+        placed: Vec.new<PlacedCallout>(),
+        callouts_on: false,
+        last: "".clone(),
+        count: 0u64,
+        seq: "".clone()
+    }
+}
+
+pub fn on_rec(mut h: Synth, move m: TMsg, move cmds: ui.Cmds<TMsg>) -> ui.Cmds<TMsg> {
+    let t = msg_text(m)
+    h.last = t
+    h.count += 1u64
+    h.seq = if h.seq.len() == 0u64 { h.last.clone() } else { "${h.seq}|${h.last}" }
+    cmds
+}
+
+priv fn ink() -> ui.Color { ui.Color.srgb(238u8, 234u8, 224u8, 1.0) }
+priv fn dim() -> ui.Color { ui.Color.srgb(186u8, 191u8, 198u8, 1.0) }
+priv fn accent() -> ui.Color { ui.Color.srgb(168u8, 200u8, 228u8, 1.0) }
+priv fn accent_a(a: f32) -> ui.Color { ui.Color.srgb(168u8, 200u8, 228u8, a) }
+priv fn hairline() -> ui.Color { ui.Color.srgb(255u8, 255u8, 255u8, 0.20) }
+priv fn warm() -> ui.Color { ui.Color.srgb(230u8, 184u8, 144u8, 1.0) }
+priv fn dark() -> ui.Color { ui.Color.srgb(8u8, 11u8, 18u8, 1.0) }
+
+priv fn tstyle(size: f32, face: u8, col: ui.Color) -> ui.Style {
+    ui.Style { color: .Some(col), font: ui.Font.sized(size, face) }
+}
+
+priv fn seg_base_style() -> ui.Style {
+    ui.Style {
+        bg: .Some(ui.Color.srgb(8u8, 10u8, 16u8, 0.94)),
+        hover_bg: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 0.10)),
+        color: .Some(dim()),
+        border_w: 1.0,
+        border: .Some(hairline()),
+        radius: 4.0,
+        pad: ui.Insets.xy(8.0, 5.0),
+        font: ui.Font.sized(10.4, ui.FACE_REGULAR)
+    }
+}
+
+priv fn seg_on_style() -> ui.Style {
+    ui.Style {
+        bg: .Some(accent_a(0.92)),
+        hover_bg: .Some(accent()),
+        color: .Some(dark()),
+        border_w: 1.0,
+        border: .Some(accent()),
+        radius: 4.0,
+        pad: ui.Insets.xy(8.0, 5.0),
+        font: ui.Font.sized(10.4, ui.FACE_SEMIBOLD)
+    }
+}
+
+priv fn click_rest_style() -> ui.Style {
+    ui.Style {
+        hover_bg: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 0.13)),
+        radius: 3.0,
+        pad: ui.Insets.xy(4.0, 3.0)
+    }
+}
+
+priv fn click_sel_style() -> ui.Style {
+    ui.Style {
+        bg: .Some(accent_a(0.18)),
+        hover_bg: .Some(accent_a(0.26)),
+        border_w: 1.0,
+        border: .Some(accent_a(0.60)),
+        radius: 3.0,
+        pad: ui.Insets.xy(4.0, 3.0)
+    }
+}
+
+priv fn chip_off_style() -> ui.Style {
+    ui.Style {
+        bg: .Some(ui.Color.srgb(8u8, 10u8, 16u8, 0.94)),
+        hover_bg: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 0.10)),
+        color: .Some(dim()),
+        border_w: 1.0,
+        border: .Some(hairline()),
+        radius: 4.0,
+        pad: ui.Insets.xy(8.0, 4.0),
+        font: ui.Font.sized(9.6, ui.FACE_MONO)
+    }
+}
+
+priv fn chip_on_style() -> ui.Style {
+    ui.Style {
+        bg: .Some(accent_a(0.15)),
+        hover_bg: .Some(accent_a(0.24)),
+        color: .Some(accent()),
+        border_w: 1.0,
+        border: .Some(accent_a(0.55)),
+        radius: 4.0,
+        pad: ui.Insets.xy(8.0, 4.0),
+        font: ui.Font.sized(9.6, ui.FACE_MONO)
+    }
+}
+
+priv fn panel_surface_style() -> ui.Style {
+    ui.Style {
+        bg: .Some(ui.Color.srgb(8u8, 10u8, 16u8, 0.94)),
+        border_w: 1.0,
+        border: .Some(hairline()),
+        radius: 8.0,
+        pad: ui.Insets.all(11.0)
+    }
+}
+
+priv fn shell_panel_style() -> ui.Style {
+    ui.Style {
+        bg: .Some(ui.Color.srgb(7u8, 9u8, 15u8, 0.98)),
+        border_w: 1.0,
+        border: .Some(accent_a(0.30)),
+        radius: 10.0,
+        pad: ui.Insets.zero()
+    }
+}
+
+pub fn draw_synth(h: Synth, mut v: ui.View<TMsg>) {
+    let shell = Shell.new("view_overlay", 1100.0, 830.0, ui.Color.srgb(0u8, 0u8, 0u8, 0.66), shell_panel_style())
+    let placed_copy = h.placed
+    let callouts_on = h.callouts_on
+    draw_shell(mut v, shell, TMsg.Close) { mut v =>
+        let surf_st = v.style(ui.Style { bg: .Some(ui.Color.srgb(4u8, 6u8, 12u8, 1.0)) })
+        v.rect("surface", ui.Box { style: surf_st, w: .Fill, h: .Fill })
+        v.on_input(|move ev: ui.InputEvent| -> ui.Reply<TMsg> {
+            let ex = ev.x
+            let ey = ev.y
+            match move ev.kind {
+                .Down { .. } => .Send(TMsg.SurfaceDown(ex, ey)),
+                .Up { .. } => .Send(TMsg.SurfaceUp(ex, ey)),
+                .Wheel { dx: _, dy, precise: _ } => .Send(TMsg.SurfaceWheel(dy)),
+                .Cancel => .Send(TMsg.SurfaceUp(0.0, 0.0)),
+                _ => .Pass
+            }
+        })
+        corner(mut v, "title_at", .TopStart, ui.Insets { left: 24.0, top: 16.0, right: 0.0, bottom: 0.0, specified: true }) { mut v =>
+            let g = v.open_col("hdr", ui.Box { w: .Hug, h: .Hug, gap: 8.0 })
+            defer v.end(move g)
+            let tst = v.style(tstyle(12.0, ui.FACE_MONO, accent()))
+            v.text("title", "SYNTH CARD", tst)
+            let seg = SegmentedStyles.new(seg_base_style(), seg_on_style())
+            let items: [str; 3] = ["ONE", "TWO", "THREE"]
+            segmented(mut v, "presets", items, 1u64, |i| TMsg.Preset(i), seg)
+            let cr = v.open_row("cellrow", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center })
+            defer v.end(move cr)
+            let cs = ClickStyles.new(click_rest_style(), click_sel_style())
+            click_cell(mut v, "cell_a", ui.Box { w: .Fixed { pt: 120.0 }, h: .Fixed { pt: 36.0 }, gap: 1.0, justify: .Center, align: .Start }, TMsg.Cell(3u64), true, cs) { mut v =>
+                let cst = v.style(tstyle(10.2, ui.FACE_MEDIUM, ink()))
+                v.text("nm", "CELL A", cst)
+                v.text("cd", "9x9", cst)
+            }
+        }
+        corner(mut v, "close_at", .TopEnd, ui.Insets { left: 0.0, top: 14.0, right: 20.0, bottom: 0.0, specified: true }) { mut v =>
+            close_button(mut v, "close", TMsg.Close)
+        }
+        corner(mut v, "info_at", .BottomStart, ui.Insets { left: 24.0, top: 0.0, right: 0.0, bottom: 22.0, specified: true }) { mut v =>
+            panel(mut v, "info", 360.0, panel_surface_style()) { mut v =>
+                section(mut v, "sec", "SECTION", tstyle(9.4, ui.FACE_MONO, warm()))
+                let widths = KvWidths.new(86.0, 70.0)
+                let kvs = KvStyles.new(
+                    tstyle(10.6, ui.FACE_REGULAR, ink()),
+                    tstyle(9.8, ui.FACE_MONO, ink()),
+                    tstyle(8.8, ui.FACE_MONO, dim())
+                )
+                kv_row(mut v, "kv_0", "KEY", "VALUE", "SRC", widths, kvs)
+                let rows = ClickStyles.new(click_rest_style(), click_sel_style())
+                click_row(mut v, "row_a", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center }, TMsg.Row(7u64), false, rows) { mut v =>
+                    let rst = v.style(tstyle(11.0, ui.FACE_MEDIUM, ink()))
+                    v.text("n", "Row A", rst)
+                    v.space()
+                    v.text("chev", "›", rst)
+                }
+            }
+        }
+        corner(mut v, "chips_at", .BottomEnd, ui.Insets { left: 0.0, top: 0.0, right: 20.0, bottom: 22.0, specified: true }) { mut v =>
+            let cs = ChipStyles.new(chip_off_style(), chip_on_style())
+            let hint = tstyle(9.0, ui.FACE_MONO, dim())
+            chips_row(mut v, "chips", "drag to orbit", hint) { mut v =>
+                chip(mut v, "labels", "LABELS", true, TMsg.Chip(false), cs)
+                chip(mut v, "extra", "EXTRA", false, TMsg.Extra, cs)
+            }
+        }
+        if callouts_on {
+            draw_callouts(mut v, "callout", placed_copy.view_of(), callout_styles())
+        }
+    }
+}
+
+priv fn callout_styles() -> CalloutStyles {
+    CalloutStyles {
+        pill: ui.Style { bg: .Some(ui.Color.srgb(5u8, 7u8, 12u8, 0.92)), border_w: 1.0, border: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 0.30)), radius: 5.0, pad: ui.Insets.xy(6.0, 4.0) },
+        pill_alt: ui.Style { bg: .Some(ui.Color.srgb(5u8, 7u8, 12u8, 0.92)), border_w: 1.0, border: .Some(accent_a(0.62)), radius: 5.0, pad: ui.Insets.xy(6.0, 4.0) },
+        pill_ring: ui.Style { bg: .Some(ui.Color.srgb(5u8, 7u8, 12u8, 0.92)), border_w: 1.0, border: .Some(ui.Color.srgb(230u8, 184u8, 144u8, 0.85)), radius: 5.0, pad: ui.Insets.xy(6.0, 4.0) },
+        pill_hi: ui.Style { bg: .Some(accent_a(0.28)), border_w: 1.0, border: .Some(accent()), radius: 5.0, pad: ui.Insets.xy(7.0, 4.0) },
+        text: tstyle(11.2, ui.FACE_MEDIUM, ink()),
+        text_alt: tstyle(11.2, ui.FACE_MEDIUM, accent()),
+        text_ring: tstyle(11.2, ui.FACE_SEMIBOLD, warm()),
+        text_hi: tstyle(11.2, ui.FACE_SEMIBOLD, ink()),
+        dot_halo: ui.Style { bg: .Some(ui.Color.srgb(3u8, 5u8, 9u8, 0.96)), radius: 5.4 },
+        dot_keyline: ui.Style { bg: .Some(ink()), radius: 4.2 },
+        dot_gap: ui.Style { bg: .Some(ui.Color.srgb(5u8, 7u8, 12u8, 1.0)), radius: 3.2 },
+        dot_ink: ui.Style { bg: .Some(ink()), radius: 2.2 },
+        dot_hi: ui.Style { bg: .Some(accent_a(0.50)), radius: 7.0 },
+        dot_ring: ui.Style { bg: .Some(warm()), radius: 5.0 },
+        dot_ring_inner: ui.Style { bg: .Some(ui.Color.srgb(5u8, 7u8, 12u8, 1.0)), radius: 2.2 },
+        leader: ui.Style { bg: .Some(ui.Color.srgb(238u8, 234u8, 224u8, 0.62)), radius: 0.6 },
+        leader_ring: ui.Style { bg: .Some(ui.Color.srgb(230u8, 184u8, 144u8, 0.75)), radius: 0.6 },
+        ring_cls: "ring".clone(),
+        alt_cls: "alt".clone()
+    }
+}
+
+// ---------------------------------------------------------------- harness helpers
+
+priv fn click_at(mut w: ui.Scene<TMsg>, mut h: Synth, x: f32, y: f32) -> str {
+    h.last = "".clone()
+    h.seq = "".clone()
+    let _ = w.input_with(mut h, .Move { x: x, y: y }, draw_synth, on_rec)
+    let _ = w.input_with(mut h, .Down { x: x, y: y }, draw_synth, on_rec)
+    let _ = w.input_with(mut h, .Up { x: x, y: y }, draw_synth, on_rec)
+    h.seq.clone()
+}
+
+/// Runs Move/Down/Up at (x, y) through one shared recorder and returns the
+/// full recorded message sequence (`A|B`).
+priv fn probe_events(mut w: ui.Scene<TMsg>, x: f32, y: f32) -> str {
+    let h = Synth.new()
+    click_at(mut w, mut h, x, y)
+}
+
+priv fn panel_id() -> ui.Id {
+    ui.Id.root().child("view_overlay").child("view_overlay_center").child("view_overlay_middle").child("view_overlay_panel")
+}
+
+priv fn check_click(mut w: ui.Scene<TMsg>, id: ui.Id, label: str, want: TMsg, dx: f32, dy: f32) {
+    match w.rect_of(id) {
+        .Some(r) => {
+            let x = r.x + r.w * dx
+            let y = r.y + r.h * dy
+            let seq = probe_events(mut w, x, y)
+            let want_t = msg_text(want)
+            // Exact message; never empty and never an on_input Surface passthrough.
+            assert seq == want_t
+            let _ = label
+            let _ = (x, y)
+        }
+        .None => {
+            assert false
+        }
+    }
+}
+
+// ---------------------------------------------------------------- pure geometry
+
+priv fn near(a: f32, b: f64, eps: f32) -> bool {
+    std.f32.abs(a - b.to_f32()) <= eps
+}
+
+priv fn near64(a: f64, b: f64, eps: f64) -> bool {
+    std.f64.abs(a - b) <= eps
+}
+
+priv fn parse_f64(s: str) -> f64 {
+    std.num.parse_f64(s) ?? 0.0
+}
+
+test "corner padding and axis mapping match the panel anchors" {
+    let ins = ui.Insets { left: 24.0, top: 16.0, right: 20.0, bottom: 22.0, specified: true }
+    let ts = corner_pad(.TopStart, ins)
+    assert ts.left == 24.0 && ts.top == 16.0 && ts.right == 0.0 && ts.bottom == 0.0 && ts.specified
+    let te = corner_pad(.TopEnd, ins)
+    assert te.left == 0.0 && te.top == 16.0 && te.right == 20.0 && te.bottom == 0.0 && te.specified
+    let bs = corner_pad(.BottomStart, ins)
+    assert bs.left == 24.0 && bs.top == 0.0 && bs.right == 0.0 && bs.bottom == 22.0 && bs.specified
+    let be = corner_pad(.BottomEnd, ins)
+    assert be.left == 0.0 && be.top == 0.0 && be.right == 20.0 && be.bottom == 22.0 && be.specified
+    assert corner_justify(.TopStart) == ui.Justify.Start && corner_justify(.TopEnd) == ui.Justify.Start
+    assert corner_justify(.BottomStart) == ui.Justify.End && corner_justify(.BottomEnd) == ui.Justify.End
+    assert corner_align(.TopStart) == ui.Align.Start && corner_align(.BottomStart) == ui.Align.Start
+    assert corner_align(.TopEnd) == ui.Align.End && corner_align(.BottomEnd) == ui.Align.End
+}
+
+test "pill width and box geometry match the reference formulas" {
+    let rule = SlotRule.pill_side()
+    // width = 12 + byte_len * 6.8
+    assert near(callout_pill_width("M31", rule), 12.0 + 3.0 * 6.8, 0.001)
+    assert near(callout_pill_width("", rule), 12.0, 0.001)
+    assert near(callout_pill_width("Southern Pinwheel", rule), 12.0 + 17.0 * 6.8, 0.001)
+    let right = callout_pill_box(200.0, 100.0, "M31", false, rule)
+    assert near(right.x, 214.0, 0.001) && near(right.y, 62.0, 0.001)
+    assert near(right.w, 12.0 + 3.0 * 6.8, 0.001) && near(right.h, 26.0, 0.001)
+    let left = callout_pill_box(200.0, 100.0, "M31", true, rule)
+    assert near(left.x, 200.0 - 14.0 - (12.0 + 3.0 * 6.8), 0.001) && near(left.y, 62.0, 0.001)
+    let anc = callout_anchor_box(200.0, 100.0)
+    assert anc.x == 194.0 && anc.y == 94.0 && anc.w == 12.0 && anc.h == 12.0
+}
+
+test "candidate slot boxes cover the ten-around fan and slot order alternates" {
+    let rule = SlotRule.candidate_slots()
+    let w = callout_pill_width("Moon", rule)
+    let x = 500.0f32
+    let y = 400.0f32
+    let s0 = callout_slot_box(x, y, "Moon", 0u64, rule)
+    assert near(s0.x, 514.0, 0.001) && near(s0.y, 362.0, 0.001)
+    let s1 = callout_slot_box(x, y, "Moon", 1u64, rule)
+    assert near(s1.x, 486.0 - w.to_f64(), 0.001) && near(s1.y, 362.0, 0.001)
+    let s2 = callout_slot_box(x, y, "Moon", 2u64, rule)
+    assert near(s2.x, 514.0, 0.001) && near(s2.y, 414.0, 0.001)
+    let s3 = callout_slot_box(x, y, "Moon", 3u64, rule)
+    assert near(s3.x, 486.0 - w.to_f64(), 0.001) && near(s3.y, 414.0, 0.001)
+    let s4 = callout_slot_box(x, y, "Moon", 4u64, rule)
+    assert near(s4.x, 526.0, 0.001) && near(s4.y, 334.0, 0.001)
+    let s5 = callout_slot_box(x, y, "Moon", 5u64, rule)
+    assert near(s5.x, 474.0 - w.to_f64(), 0.001) && near(s5.y, 334.0, 0.001)
+    let s6 = callout_slot_box(x, y, "Moon", 6u64, rule)
+    assert near(s6.x, 526.0, 0.001) && near(s6.y, 442.0, 0.001)
+    let s7 = callout_slot_box(x, y, "Moon", 7u64, rule)
+    assert near(s7.x, 474.0 - w.to_f64(), 0.001) && near(s7.y, 442.0, 0.001)
+    let s8 = callout_slot_box(x, y, "Moon", 8u64, rule)
+    assert near(s8.x, 518.0, 0.001) && near(s8.y, 387.0, 0.001)
+    let s9 = callout_slot_box(x, y, "Moon", 9u64, rule)
+    assert near(s9.x, 482.0 - w.to_f64(), 0.001) && near(s9.y, 387.0, 0.001)
+    // slot index: even indices identity, odd indices swap 0/1,2/3…8/9
+    let a = 0u64
+    while a < 10u64 {
+        assert callout_slot_index(2u64, a, true) == a
+        assert callout_slot_index(2u64, a, false) == a
+        a += 1u64
+    }
+    assert callout_slot_index(1u64, 0u64, true) == 1u64
+    assert callout_slot_index(1u64, 1u64, true) == 0u64
+    assert callout_slot_index(1u64, 8u64, true) == 9u64
+    assert callout_slot_index(1u64, 9u64, true) == 8u64
+    assert callout_slot_index(1u64, 0u64, false) == 0u64
+    assert callout_slot_index(3u64, 4u64, true) == 5u64
+}
+
+test "box hit, point containment and chrome culling match reference semantics" {
+    let a = LabelBox.new(10.0, 10.0, 40.0, 20.0)
+    let b = LabelBox.new(48.0, 10.0, 40.0, 20.0)
+    // gap 2: a ends at 50, b begins at 48 -> overlap
+    assert callout_box_hit(a, b, 2.0)
+    // gap -4: a.x+a.w-4 = 46 > 48 false
+    assert !callout_box_hit(a, b, -4.0)
+    // exact edge: b at 52 with pad 2 -> a.x < 52+40+2 true, a.x+a.w+2 > 52 -> 52 > 52 false
+    let c = LabelBox.new(52.0, 10.0, 40.0, 20.0)
+    assert !callout_box_hit(a, c, 2.0)
+    assert callout_box_hit(a, c, 2.1)
+    assert callout_point_in(10.0, 10.0, a, 0.0)
+    assert callout_point_in(50.0, 30.0, a, 0.0)
+    assert !callout_point_in(50.1, 30.0, a, 0.0)
+    assert callout_point_in(52.0, 32.0, a, 2.0)
+    let chrome: [ChromeRect; 2] = [ChromeRect.new(0.0, 0.0, 100.0, 50.0), ChromeRect.new(300.0, 300.0, 80.0, 40.0)]
+    assert callout_chrome_blocked(LabelBox.new(90.0, 40.0, 30.0, 26.0), chrome, 2.0)
+    assert !callout_chrome_blocked(LabelBox.new(104.0, 40.0, 30.0, 26.0), chrome, 2.0)
+    assert callout_chrome_blocked(LabelBox.new(380.0, 340.0, 30.0, 26.0), chrome, 2.0)
+    assert !callout_chrome_blocked(LabelBox.new(380.0, 360.0, 30.0, 26.0), chrome, 2.0)
+    let empty: [ChromeRect; 0] = []
+    assert !callout_chrome_blocked(a, empty, 2.0)
+}
+
+test "leader endpoints for pill-side and candidate-slot modes" {
+    let box = LabelBox.new(214.0, 62.0, 60.0, 26.0)
+    let up_r = callout_leader(.PillSide, 200.0, 100.0, box, false)
+    assert near(up_r.sx, 202.8, 0.001) && near(up_r.sy, 97.2, 0.001)
+    assert near(up_r.tx, 215.5, 0.001) && near(up_r.ty, 86.5, 0.001)
+    let up_l = callout_leader(.PillSide, 200.0, 100.0, box, true)
+    assert near(up_l.sx, 197.2, 0.001) && near(up_l.sy, 97.2, 0.001)
+    assert near(up_l.tx, 272.5, 0.001) && near(up_l.ty, 86.5, 0.001)
+    // slot mode: anchor above the box centre pulls the leader radially down
+    let below = LabelBox.new(200.0, 140.0, 40.0, 26.0)
+    let lead = callout_leader(.CandidateSlots, 220.0, 100.0, below, false)
+    // centre (220,153), vector (0,53), start 2.8 along +y
+    assert near(lead.sx, 220.0, 0.001) && near(lead.sy, 102.8, 0.001)
+    assert near(lead.tx, 220.0, 0.001) && near(lead.ty, 141.5, 0.001)
+}
+
+test "layout callouts: pill sides, chrome culling, bounds, collisions and hi fallback" {
+    let rule = SlotRule.pill_side()
+    let empty: [ChromeRect; 0] = []
+    // three far-apart callouts preserve order and choose right side
+    let three: [Callout; 3] = [
+        Callout.new("A", "body", 100.0, 100.0, 0u32),
+        Callout.new("B", "body", 400.0, 200.0, 1u32),
+        Callout.new("C", "ring", 700.0, 300.0, 2u32)
+    ]
+    let placed = layout_callouts(three, empty, rule)
+    assert placed.len() == 3u64
+    assert placed[0].name == "A" && !placed[0].left && near(placed[0].box.x, 114.0, 0.001)
+    assert placed[1].name == "B" && !placed[1].left && near(placed[1].box.x, 414.0, 0.001)
+    assert placed[2].name == "C" && !placed[2].left && near(placed[2].box.x, 714.0, 0.001)
+    // anchor inside chrome -> skipped
+    let chrome: [ChromeRect; 1] = [ChromeRect.new(50.0, 50.0, 100.0, 80.0)]
+    let in_chrome: [Callout; 1] = [Callout.new("X", "body", 100.0, 100.0, 0u32)]
+    assert layout_callouts(in_chrome, chrome, rule).len() == 0u64
+    // pill hitting chrome on the right flips left
+    let chrome2: [ChromeRect; 1] = [ChromeRect.new(520.0, 250.0, 120.0, 80.0)]
+    let flip: [Callout; 1] = [Callout.new("Flip", "body", 500.0, 300.0, 0u32)]
+    // anchor box at 494..506,294..306 (outside chrome2 at 520..) ; right pill at 514..(514+w) overlaps chrome2 -> left
+    let got = layout_callouts(flip, chrome2, rule)
+    assert got.len() == 1u64 && got[0].left
+    // pill candidates that collide with placed pill flip left
+    let near_pair: [Callout; 2] = [
+        Callout.new("First", "body", 100.0, 100.0, 0u32),
+        Callout.new("Second", "body", 120.0, 100.0, 1u32)
+    ]
+    let got2 = layout_callouts(near_pair, empty, rule)
+    assert got2.len() == 2u64
+    assert !got2[0].left
+    // Second's up-right pill overlaps First's pill (x 114.., w 46; second at 144..)
+    assert got2[1].left
+    // near the right bound, up-right is out of bounds -> flips left
+    let edge: [Callout; 1] = [Callout.new("Edge", "body", 1080.0, 400.0, 0u32)]
+    // anchor box at 1074..1086 is in bounds; pill right starts 1094 and exceeds max 1094 -> left
+    let got3 = layout_callouts(edge, empty, rule)
+    assert got3.len() == 1u64 && got3[0].left
+    // anchor near the left bound: up-right fits; with that pill blocked by
+    // chrome, the up-left pill is out of bounds -> dropped
+    let near_left: [Callout; 1] = [Callout.new("Edge", "body", 5.0, 400.0, 0u32)]
+    let got_left = layout_callouts(near_left, empty, rule)
+    assert got_left.len() == 1u64 && !got_left[0].left
+    let chrome3: [ChromeRect; 1] = [ChromeRect.new(20.0, 380.0, 300.0, 120.0)]
+    assert layout_callouts(near_left, chrome3, rule).len() == 0u64
+}
+
+test "layout callouts: candidate slots fan out and hi always gets a pill" {
+    let rule = SlotRule.candidate_slots()
+    let empty: [ChromeRect; 0] = []
+    let clique: [Callout; 4] = [
+        Callout.new("A", "body", 400.0, 400.0, 0u32),
+        Callout.new("B", "body", 402.0, 400.0, 1u32),
+        Callout.new("C", "body", 404.0, 400.0, 2u32),
+        Callout.new("D", "body", 406.0, 400.0, 3u32)
+    ]
+    let placed = layout_callouts(clique, empty, rule)
+    assert placed.len() == 4u64
+    // validate no two placed pills collide (gap 3) and none cover any projected anchor
+    let i = 0u64
+    while i < placed.len() {
+        let j = i + 1u64
+        while j < placed.len() {
+            assert !callout_box_hit(placed[i].box, placed[j].box, 3.0)
+            j += 1u64
+        }
+        let k = 0u64
+        while k < clique.len() {
+            assert !callout_point_in(clique[k].x, clique[k].y, placed[i].box, 3.0)
+            k += 1u64
+        }
+        i += 1u64
+    }
+    // force: anchor outside the frame so every candidate is out of bounds;
+    // only the hi callout is forced into primary slot 0, plain is dropped
+    let plain = Callout.new("Plain", "body", -100.0, -100.0, 0u32)
+    let hi_c = Callout.new("Hi", "ring", -100.0, -100.0, 1u32)
+    hi_c.hi = true
+    let forced: [Callout; 2] = [plain, hi_c]
+    let got = layout_callouts(forced, empty, rule)
+    assert got.len() == 1u64 && got[0].name == "Hi" && got[0].hi
+    let want0 = callout_slot_box(-100.0, -100.0, "Hi", 0u64, rule)
+    assert near(got[0].box.x, want0.x.to_f64(), 0.001) && near(got[0].box.y, want0.y.to_f64(), 0.001)
+    // chrome-blocked candidates fall through to later slots (slot 1 / 2)
+    let chrome: [ChromeRect; 1] = [ChromeRect.new(150.0, 100.0, 200.0, 120.0)]
+    let blocked: [Callout; 2] = [
+        Callout.new("Top", "body", 250.0, 200.0, 0u32),
+        Callout.new("Side", "alt", 130.0, 260.0, 1u32)
+    ]
+    let gotb = layout_callouts(blocked, chrome, rule)
+    assert gotb.len() == 1u64 && gotb[0].name == "Side" && gotb[0].left
+}
+
+test "layout determinism: repeated layout produces identical boxes and leaders" {
+    let rule = SlotRule.candidate_slots()
+    let chrome: [ChromeRect; 2] = [ChromeRect.new(14.0, 10.0, 470.0, 168.0), ChromeRect.new(728.0, 46.0, 356.0, 672.0)]
+    let calls: [Callout; 5] = [
+        Callout.new("Alpha", "body", 300.0, 200.0, 0u32),
+        Callout.new("Beta", "alt", 320.0, 220.0, 1u32),
+        Callout.new("Gamma", "ring", 640.0, 500.0, 2u32),
+        Callout.new("Delta", "body", 820.0, 300.0, 3u32),
+        Callout.new("Epsilon", "body", 200.0, 700.0, 4u32)
+    ]
+    let a = layout_callouts(calls, chrome, rule)
+    let b = layout_callouts(calls, chrome, rule)
+    assert a.len() == b.len()
+    let i = 0u64
+    while i < a.len() {
+        assert a[i].name == b[i].name && a[i].box.x == b[i].box.x && a[i].box.y == b[i].box.y
+        assert a[i].leader.sx == b[i].leader.sx && a[i].leader.ty == b[i].leader.ty
+        i += 1u64
+    }
+}
+
+// ---------------------------------------------------------------- fixture tables
+
+test "pill geometry matches committed fixture table" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("tests/fixtures/pill_geometry.tsv")?
+        let rule = SlotRule.pill_side()
+        let rows = 0u64
+        for line in text.lines() {
+            if line.is_empty() || line.starts_with("#") { continue }
+            let f = line.split("|")
+            let name = f[0]
+            let x = parse_f64(f[1]).to_f32()
+            let y = parse_f64(f[2]).to_f32()
+            let left = f[3] == "1"
+            assert near(callout_pill_width(name, rule), parse_f64(f[4]), 0.002)
+            let b = callout_pill_box(x, y, name, left, rule)
+            assert near(b.x, parse_f64(f[5]), 0.002)
+            assert near(b.y, parse_f64(f[6]), 0.002)
+            assert near(b.w, parse_f64(f[4]), 0.002)
+            assert b.h == 26.0f32
+            rows += 1u64
+        }
+        assert rows == 56u64
+    }
+}
+
+test "candidate slot boxes match committed fixture table" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("tests/fixtures/slot_geometry.tsv")?
+        let rule = SlotRule.candidate_slots()
+        let rows = 0u64
+        for line in text.lines() {
+            if line.is_empty() || line.starts_with("#") { continue }
+            let f = line.split("|")
+            let name = f[0]
+            let x = parse_f64(f[1]).to_f32()
+            let y = parse_f64(f[2]).to_f32()
+            let slot = std.num.parse_u64(f[3]) ?? 99u64
+            let b = callout_slot_box(x, y, name, slot, rule)
+            assert near(b.x, parse_f64(f[5]), 0.002)
+            assert near(b.y, parse_f64(f[6]), 0.002)
+            assert near(b.w, parse_f64(f[4]), 0.002)
+            assert b.h == 26.0f32
+            rows += 1u64
+        }
+        assert rows == 120u64
+    }
+}
+
+test "layout matches committed fixture table for pill and candidate modes" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("tests/fixtures/layout_cases.tsv")?
+        let rows = 0u64
+        for line in text.lines() {
+            if line.is_empty() || line.starts_with("#") { continue }
+            let f = line.split("|")
+            let kind = f[1]
+            let rule = if kind == "slots" { SlotRule.candidate_slots() } else { SlotRule.pill_side() }
+            let chrome = Vec.new<ChromeRect>()
+            if f[2].len() > 0u64 {
+                for chunk in f[2].split(";") {
+                    let c = chunk.split(",")
+                    chrome.push(ChromeRect.new(parse_f64(c[0]).to_f32(), parse_f64(c[1]).to_f32(), parse_f64(c[2]).to_f32(), parse_f64(c[3]).to_f32()))
+                }
+            }
+            let calls = Vec.new<Callout>()
+            if f[3].len() > 0u64 {
+                let ci = 0u32
+                for chunk in f[3].split(";") {
+                    let c = chunk.split(",")
+                    let call = Callout.new(c[0].clone(), c[1].clone(), parse_f64(c[3]).to_f32(), parse_f64(c[4]).to_f32(), ci)
+                    if c[2] == "1" { call.hi = true }
+                    calls.push(call)
+                    ci += 1u32
+                }
+            }
+            let got = layout_callouts(calls.view_of(), chrome.view_of(), rule)
+            let want_count = if f[4].len() == 0u64 { 0u64 } else { f[4].split(";").len() }
+            assert got.len() == want_count
+            if want_count > 0u64 {
+                let ei = 0u64
+                for chunk in f[4].split(";") {
+                    let e = chunk.split(",")
+                    let p = got[ei]
+                    assert p.name == e[0]
+                    assert p.left == (e[1] == "1")
+                    assert near(p.box.x, parse_f64(e[2]), 0.003)
+                    assert near(p.box.y, parse_f64(e[3]), 0.003)
+                    assert near(p.box.w, parse_f64(e[4]), 0.003)
+                    assert near(p.box.h, parse_f64(e[5]), 0.003)
+                    assert near(p.leader.sx, parse_f64(e[6]), 0.003)
+                    assert near(p.leader.sy, parse_f64(e[7]), 0.003)
+                    assert near(p.leader.tx, parse_f64(e[8]), 0.003)
+                    assert near(p.leader.ty, parse_f64(e[9]), 0.003)
+                    ei += 1u64
+                }
+            }
+            rows += 1u64
+        }
+        assert rows == 9u64
+    }
+}
+
+// ---------------------------------------------------------------- headless click routing
+
+test "headless click routing: every control centre and corner sends exactly its message" {
+    let w = ui.Scene.open<TMsg>(64u64, 1280.0, 880.0)
+    let sh = ui.FakeShell {}
+    w.prefer(ui.MotionPref.Instant)
+    let h = Synth.new()
+    let _ = w.step_with(h, mut sh, ui.OutlineText {}, draw_synth)
+    let p = panel_id()
+    let tidy = p.child("title_at")
+    let hdr = tidy.child("hdr")
+    let presets = hdr.child("presets")
+    check_click(mut w, presets.child("presets_0"), "preset 0", TMsg.Preset(0u64), 0.5, 0.5)
+    check_click(mut w, presets.child("presets_0"), "preset 0 corner", TMsg.Preset(0u64), 0.12, 0.25)
+    check_click(mut w, presets.child("presets_1"), "preset 1", TMsg.Preset(1u64), 0.5, 0.5)
+    check_click(mut w, presets.child("presets_1"), "preset 1 corner", TMsg.Preset(1u64), 0.88, 0.22)
+    check_click(mut w, presets.child("presets_2"), "preset 2", TMsg.Preset(2u64), 0.5, 0.5)
+    check_click(mut w, presets.child("presets_2"), "preset 2 corner", TMsg.Preset(2u64), 0.85, 0.75)
+    let cell = p.child("title_at").child("hdr").child("cellrow").child("cell_a")
+    check_click(mut w, cell, "cell centre", TMsg.Cell(3u64), 0.5, 0.5)
+    check_click(mut w, cell, "cell corner", TMsg.Cell(3u64), 0.12, 0.20)
+    check_click(mut w, cell.child("nm"), "cell child name", TMsg.Cell(3u64), 0.5, 0.5)
+    check_click(mut w, cell.child("cd"), "cell child code", TMsg.Cell(3u64), 0.6, 0.5)
+    check_click(mut w, p.child("close_at").child("close"), "close", TMsg.Close, 0.5, 0.5)
+    check_click(mut w, p.child("close_at").child("close"), "close corner", TMsg.Close, 0.15, 0.2)
+    let row = p.child("info_at").child("info").child("row_a")
+    check_click(mut w, row, "row centre", TMsg.Row(7u64), 0.5, 0.5)
+    check_click(mut w, row, "row corner", TMsg.Row(7u64), 0.10, 0.25)
+    check_click(mut w, row.child("n"), "row child name", TMsg.Row(7u64), 0.5, 0.5)
+    check_click(mut w, row.child("chev"), "row child chev", TMsg.Row(7u64), 0.5, 0.5)
+    let chips = p.child("chips_at").child("chips")
+    check_click(mut w, chips.child("labels"), "chip labels", TMsg.Chip(false), 0.5, 0.5)
+    check_click(mut w, chips.child("labels"), "chip labels corner", TMsg.Chip(false), 0.15, 0.25)
+    check_click(mut w, chips.child("extra"), "chip extra", TMsg.Extra, 0.5, 0.5)
+    check_click(mut w, chips.child("extra"), "chip extra corner", TMsg.Extra, 0.15, 0.75)
+    // surface itself receives pointer input on empty panel space
+    match w.rect_of(panel_id()) {
+        .Some(pr) => {
+            let seq = probe_events(mut w, pr.x + pr.w * 0.5, pr.y + pr.h * 0.55)
+            assert seq.starts_with("SurfaceDown(")
+            assert seq.contains("SurfaceUp(")
+        }
+        .None => assert false
+    }
+    let seq2 = probe_events(mut w, 640.0, 425.0)
+    assert seq2.starts_with("SurfaceDown(") && seq2.contains("SurfaceUp(")
+}
+
+test "headless click routing: scrim closes and Escape closes" {
+    let w = ui.Scene.open<TMsg>(64u64, 1280.0, 880.0)
+    let sh = ui.FakeShell {}
+    w.prefer(ui.MotionPref.Instant)
+    let h = Synth.new()
+    let _ = w.step_with(h, mut sh, ui.OutlineText {}, draw_synth)
+    let h0 = Synth.new()
+    let s = click_at(mut w, mut h0, 8.0, 8.0)
+    assert s == "Close"
+    // Escape key on the panel
+    let hk = Synth.new()
+    let _ = w.input_with(mut hk, .Key { key: ui.KeyIn.Escape, mods: ui.Mods {} }, draw_synth, on_rec)
+    assert hk.seq == "Close"
+}
+
+test "headless click routing: callout overlay never swallows control clicks" {
+    let w0 = ui.Scene.open<TMsg>(64u64, 1280.0, 880.0)
+    let sh0 = ui.FakeShell {}
+    w0.prefer(ui.MotionPref.Instant)
+    let h0 = Synth.new()
+    let _ = w0.step_with(h0, mut sh0, ui.OutlineText {}, draw_synth)
+    let pr = match w0.rect_of(panel_id()) { .Some(r) => r, .None => return }
+    let row_id = panel_id().child("info_at").child("info").child("row_a")
+    let cell_id = panel_id().child("title_at").child("hdr").child("cellrow").child("cell_a")
+    let rr = match w0.rect_of(row_id) { .Some(r) => r, .None => return }
+    let cr = match w0.rect_of(cell_id) { .Some(r) => r, .None => return }
+    // panel-local canvas coordinates
+    let rcx = (rr.x + rr.w * 0.5) - pr.x
+    let rcy = (rr.y + rr.h * 0.5) - pr.y
+    let ccx = (cr.x + cr.w * 0.5) - pr.x
+    let ccy = (cr.y + cr.h * 0.5) - pr.y
+    // Callout Q's pill covers the row centre; callout M's marker sits on the cell centre.
+    let q = Callout.new("Q", "body", rcx - 23.4, rcy + 25.0, 0u32)
+    let m = Callout.new("M", "body", ccx, ccy, 1u32)
+    let calls: [Callout; 2] = [q, m]
+    let empty: [ChromeRect; 0] = []
+    let placed = layout_callouts(calls, empty, SlotRule.pill_side())
+    // verify geometry really covers the targets before clicking
+    assert callout_point_in(rcx, rcy, placed[0].box, 0.0)
+    let w = ui.Scene.open<TMsg>(64u64, 1280.0, 880.0)
+    let sh = ui.FakeShell {}
+    w.prefer(ui.MotionPref.Instant)
+    let mut_s = Synth.new()
+    mut_s.placed = placed
+    mut_s.callouts_on = true
+    let s = mut_s.clone()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_synth)
+    // rects unchanged with overlay drawn
+    match w.rect_of(row_id) {
+        .Some(r2) => assert r2.x == rr.x && r2.y == rr.y && r2.w == rr.w && r2.h == rr.h,
+        .None => assert false
+    }
+    // click row centre (under the Q pill) -> Row(7)
+    let sr = probe_events(mut w, rr.x + rr.w * 0.5, rr.y + rr.h * 0.5)
+    assert sr == "Row(7)"
+    // click cell centre (under the M anchor marker) -> Cell(3)
+    let sc = probe_events(mut w, cr.x + cr.w * 0.5, cr.y + cr.h * 0.5)
+    assert sc == "Cell(3)"
+}
+
+test "headless click routing: two identical scenes give identical rects and messages" {
+    let w1 = ui.Scene.open<TMsg>(64u64, 1280.0, 880.0)
+    let sh1 = ui.FakeShell {}
+    w1.prefer(ui.MotionPref.Instant)
+    let _ = w1.step_with(Synth.new(), mut sh1, ui.OutlineText {}, draw_synth)
+    let w2 = ui.Scene.open<TMsg>(64u64, 1280.0, 880.0)
+    let sh2 = ui.FakeShell {}
+    w2.prefer(ui.MotionPref.Instant)
+    let _ = w2.step_with(Synth.new(), mut sh2, ui.OutlineText {}, draw_synth)
+    let p = panel_id()
+    let ids: [ui.Id; 3] = [
+        p.child("title_at").child("hdr").child("presets").child("presets_1"),
+        p.child("close_at").child("close"),
+        p.child("info_at").child("info").child("row_a")
+    ]
+    let i = 0u64
+    while i < ids.len() {
+        let r1 = match w1.rect_of(ids[i]) { .Some(r) => r, .None => return }
+        let r2 = match w2.rect_of(ids[i]) { .Some(r) => r, .None => return }
+        assert r1.x == r2.x && r1.y == r2.y && r1.w == r2.w && r1.h == r2.h
+        let s1 = probe_events(mut w1, r1.x + r1.w * 0.5, r1.y + r1.h * 0.5)
+        let s2 = probe_events(mut w2, r2.x + r2.w * 0.5, r2.y + r2.h * 0.5)
+        assert s1 == s2
+        assert s1.len() > 0u64
+        i += 1u64
+    }
+}

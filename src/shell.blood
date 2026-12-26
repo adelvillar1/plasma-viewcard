@@ -1,0 +1,342 @@
+/// Modal shell, corner wrappers and standard widgets for view cards.
+/// Every function is generic over the caller's message type; no colours or
+/// copy are baked in beyond the neutral close-button default.
+namespace viewcard
+
+/// Configuration for `draw_shell`: root key, panel size, scrim colour and
+/// panel style (bg/border/radius/padding). `draw_shell` adds the modal
+/// overlay, block-input and child-clipping flags itself.
+pub struct Shell {
+    /// Root node key; child keys derive from it (`<key>_scrim`, `<key>_center`,
+    /// `<key>_middle`, `<key>_panel`).
+    pub key: str,
+    /// Fixed panel width in points.
+    pub panel_w: f32,
+    /// Fixed panel height in points.
+    pub panel_h: f32,
+    /// Scrim colour (alpha included) painted over the background.
+    pub scrim: ui.Color,
+    /// Panel surface style; `overlay`, `blocks_input` and `clip_children`
+    /// are forced on by `draw_shell`.
+    pub panel_style: ui.Style
+}
+
+/// Build a `Shell` config.
+pub fn Shell.new(key: str, panel_w: f32, panel_h: f32, scrim: ui.Color, panel_style: ui.Style) -> Shell {
+    Shell { key: key.clone(), panel_w: panel_w, panel_h: panel_h, scrim: scrim, panel_style: panel_style.clone() }
+}
+
+/// Modal corner anchor for `corner`: which panel edges the wrapper hugs.
+@derive(Copy, Eq, Show)
+pub enum Corner {
+    TopStart
+    TopEnd
+    BottomStart
+    BottomEnd
+}
+
+/// Insets applied by `corner` for `corner` kind: `TopStart` uses
+/// `insets.left`/`top`, `TopEnd` uses `right`/`top`, `BottomStart` uses
+/// `left`/`bottom`, `BottomEnd` uses `right`/`bottom`.
+pub fn corner_pad(corner: Corner, insets: ui.Insets) -> ui.Insets {
+    if corner is Corner.TopStart {
+        return ui.Insets { left: insets.left, top: insets.top, right: 0.0, bottom: 0.0, specified: true }
+    }
+    if corner is Corner.TopEnd {
+        return ui.Insets { left: 0.0, top: insets.top, right: insets.right, bottom: 0.0, specified: true }
+    }
+    if corner is Corner.BottomStart {
+        return ui.Insets { left: insets.left, top: 0.0, right: 0.0, bottom: insets.bottom, specified: true }
+    }
+    ui.Insets { left: 0.0, top: 0.0, right: insets.right, bottom: insets.bottom, specified: true }
+}
+
+/// Justify axis for a corner wrapper: Start for top corners, End for bottom.
+pub fn corner_justify(corner: Corner) -> ui.Justify {
+    if corner is Corner.TopStart || corner is Corner.TopEnd { ui.Justify.Start } else { ui.Justify.End }
+}
+
+/// Align axis for a corner wrapper: Start for start corners, End for end.
+pub fn corner_align(corner: Corner) -> ui.Align {
+    if corner is Corner.TopStart || corner is Corner.BottomStart { ui.Align.Start } else { ui.Align.End }
+}
+
+/// Absolute-position wrapper inside a fixed panel: a full-fill non-interactive
+/// container pushed into `corner` with `insets` via `Box.pad` and justify/align.
+/// It declares no handlers or style, so it never becomes a hit target.
+pub fn corner<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    corner: Corner,
+    insets: ui.Insets,
+    body: |mut ui.View<Msg>| -> ()
+) {
+    let b = ui.Box {
+        w: .Fill,
+        h: .Fill,
+        justify: corner_justify(corner),
+        align: corner_align(corner),
+        pad: corner_pad(corner, insets)
+    }
+    let g = v.open_col(key, b)
+    defer v.end(move g)
+    body(mut v)
+}
+
+/// Neutral dark close-button surface used by `close_button`.
+pub fn close_style() -> ui.Style {
+    ui.Style {
+        bg: .Some(ui.Color.srgb(10u8, 14u8, 22u8, 0.85)),
+        hover_bg: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 0.14)),
+        color: .Some(ui.Color.srgb(238u8, 234u8, 224u8, 1.0)),
+        border_w: 1.0,
+        border: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 0.20)),
+        radius: 7.0,
+        font: ui.Font.sized(15.0, ui.FACE_MEDIUM)
+    }
+}
+
+/// 28×28 "✕" close button with the neutral dark style; sends `msg`.
+pub fn close_button<Msg>(mut v: ui.View<Msg>, key: str, move msg: Msg) {
+    close_button_styled(mut v, key, msg, close_style())
+}
+
+/// 28×28 "✕" close button with a caller-supplied style; sends `msg`.
+pub fn close_button_styled<Msg>(mut v: ui.View<Msg>, key: str, move msg: Msg, style: ui.Style) {
+    let st = v.style(style)
+    v.button_box(key, "✕", .Fixed { pt: 28.0 }, .Fixed { pt: 28.0 }, st, msg)
+}
+
+/// Modal shell: full-viewport overlay stack with a scrim rect that closes on
+/// click (`decorative`, no focus), a centred fixed-size panel (overlay +
+/// block-input + child clipping), `.Escape` bound to `close_msg`, and `body`
+/// drawn inside the panel. Call as a direct child of the root zstack.
+pub fn draw_shell<Msg: std.Clone>(
+    mut v: ui.View<Msg>,
+    shell: Shell,
+    move close_msg: Msg,
+    body: |mut ui.View<Msg>| -> ()
+) {
+    let key = shell.key.clone()
+    let scrim_st = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(shell.scrim) })
+    let backdrop_st = v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
+    let ps = shell.panel_style
+    let panel_st = v.style(ui.Style { overlay: true, blocks_input: true, clip_children: true, ..ps })
+    let root = v.open_stack(key.clone(), ui.Box { style: scrim_st, w: .Fill, h: .Fill })
+    defer v.end(move root)
+    v.rect("${key}_scrim", ui.Box { style: backdrop_st, w: .Fill, h: .Fill })
+    v.on_click(close_msg.clone())
+    v.decorative()
+    let center = v.open_col("${key}_center", ui.Box.fill())
+    defer v.end(move center)
+    v.spacer("${key}_top", .Fixed { pt: 0.0 }, .Fill)
+    let middle = v.open_row("${key}_middle", ui.Box { h: .Hug })
+    defer v.end(move middle)
+    v.spacer("${key}_left", .Fill, .Fixed { pt: 0.0 })
+    let panel_box = ui.Box {
+        style: panel_st,
+        w: .Fixed { pt: shell.panel_w },
+        h: .Fixed { pt: shell.panel_h }
+    }
+    let panel_group = v.open_stack("${key}_panel", panel_box)
+    defer v.end(move panel_group)
+    v.key(.Escape, ui.Mods {}, close_msg.clone())
+    body(mut v)
+}
+
+/// Bordered info panel: fixed-width hug-height column with `gap: 3.0`; the
+/// caller supplies the surface style (bg/border/radius/padding).
+pub fn panel<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    w: f32,
+    style: ui.Style,
+    body: |mut ui.View<Msg>| -> ()
+) {
+    let st = v.style(style)
+    let g = v.open_col(key, ui.Box { style: st, w: .Fixed { pt: w }, h: .Hug, gap: 3.0 })
+    defer v.end(move g)
+    body(mut v)
+}
+
+/// Column widths for `kv_row`.
+pub struct KvWidths {
+    /// Fixed key column width (default 86).
+    pub key_w: f32,
+    /// Fixed trailing source column width (default 70).
+    pub src_w: f32
+}
+
+/// Build key/source column widths.
+pub fn KvWidths.new(key_w: f32, src_w: f32) -> KvWidths {
+    KvWidths { key_w: key_w, src_w: src_w }
+}
+
+/// Text styles for `kv_row`: key, value and trailing source columns.
+pub struct KvStyles {
+    pub key: ui.Style,
+    pub value: ui.Style,
+    pub source: ui.Style
+}
+
+/// Build key/value/source text styles.
+pub fn KvStyles.new(key: ui.Style, value: ui.Style, source: ui.Style) -> KvStyles {
+    KvStyles { key: key, value: value, source: source }
+}
+
+/// One key/value/source row (`k` fixed, `v` fill, `s` fixed): a fill-width row
+/// with `gap: 4.0`, top-aligned, text leaves keyed `k`/`v`/`s`.
+pub fn kv_row<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    k: str,
+    val: str,
+    src: str,
+    widths: KvWidths,
+    styles: KvStyles
+) {
+    let kst = v.style(styles.key)
+    let vst = v.style(styles.value)
+    let sst = v.style(styles.source)
+    let g = v.open_row(key, ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Start })
+    defer v.end(move g)
+    v.text_box("k", k, .Fixed { pt: widths.key_w }, .Hug, kst)
+    v.text_box("v", val, .Fill, .Hug, vst)
+    v.text_box("s", src, .Fixed { pt: widths.src_w }, .Hug, sst)
+}
+
+/// Section label text leaf with the supplied style.
+pub fn section<Msg>(mut v: ui.View<Msg>, key: str, label: str, style: ui.Style) {
+    let st = v.style(style)
+    v.text(key, label, st)
+}
+
+/// Styles and spacing for `segmented`.
+pub struct SegmentedStyles {
+    /// Unselected button style.
+    pub base: ui.Style,
+    /// Selected button style.
+    pub on: ui.Style,
+    /// Gap between buttons.
+    pub gap: f32 = 4.0
+}
+
+/// Build segmented styles with a 4 pt gap.
+pub fn SegmentedStyles.new(base: ui.Style, on: ui.Style) -> SegmentedStyles {
+    SegmentedStyles { base: base, on: on, gap: 4.0 }
+}
+
+/// Row of `button_box` cells, one per label in `items`, with `selected` index
+/// highlighted by `styles.on`; each button sends `pick(i)` for its index.
+/// Node keys are `<key>_<i>` inside a row keyed `<key>`.
+pub fn segmented<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    items: [str],
+    selected: u64,
+    pick: |u64| -> Msg,
+    styles: SegmentedStyles
+) {
+    let base_st = v.style(styles.base)
+    let on_st = v.style(styles.on)
+    let gap = styles.gap
+    let g = v.open_row(key, ui.Box { w: .Hug, h: .Hug, gap: gap, align: .Center })
+    defer v.end(move g)
+    let i = 0u64
+    while i < items.len() {
+        let st = if i == selected { on_st } else { base_st }
+        v.button_box("${key}_${i}", items[i], .Hug, .Hug, st, pick(i))
+        i += 1u64
+    }
+}
+
+/// Styles for `chip`.
+pub struct ChipStyles {
+    /// Style when off.
+    pub off: ui.Style,
+    /// Style when on.
+    pub on: ui.Style
+}
+
+/// Build chip styles.
+pub fn ChipStyles.new(off: ui.Style, on: ui.Style) -> ChipStyles {
+    ChipStyles { off: off, on: on }
+}
+
+/// Toggle-style chip button (`on` selects `styles.on` else `styles.off`);
+/// sends `msg` when clicked.
+pub fn chip<Msg>(mut v: ui.View<Msg>, key: str, label: str, on: bool, move msg: Msg, styles: ChipStyles) {
+    let st = if on { v.style(styles.on) } else { v.style(styles.off) }
+    v.button_box(key, label, .Hug, .Hug, st, msg)
+}
+
+/// Hug-width row (`gap: 5.0`, centred) holding an optional hint text keyed
+/// `<key>_hint` followed by the caller's chips (usually `chip` calls) in `body`.
+pub fn chips_row<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    hint: str,
+    hint_style: ui.Style,
+    body: |mut ui.View<Msg>| -> ()
+) {
+    let hst = v.style(hint_style)
+    let g = v.open_row(key, ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center })
+    defer v.end(move g)
+    if hint.len() > 0u64 {
+        v.text("${key}_hint", hint, hst)
+    }
+    body(mut v)
+}
+
+/// Styles for `click_row` / `click_cell`: whole-container style when at rest
+/// and when selected/highlighted.
+pub struct ClickStyles {
+    pub rest: ui.Style,
+    pub selected: ui.Style
+}
+
+/// Build click styles.
+pub fn ClickStyles.new(rest: ui.Style, selected: ui.Style) -> ClickStyles {
+    ClickStyles { rest: rest, selected: selected }
+}
+
+/// Clickable row/cell container. **`v.on_click(msg)` is the FIRST statement
+/// inside the container block**, so the handler attaches to the container node
+/// itself (not its last declared child leaf) and the whole rect is hoverable
+/// and clickable. `box` supplies layout; its style is replaced by
+/// `styles.selected` when `selected` else `styles.rest`.
+pub fn click_row<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    box: ui.Box,
+    move msg: Msg,
+    selected: bool,
+    styles: ClickStyles,
+    body: |mut ui.View<Msg>| -> ()
+) {
+    let st = if selected { v.style(styles.selected) } else { v.style(styles.rest) }
+    let b = ui.Box.with_style(box, st)
+    let g = v.open_col(key, b)
+    defer v.end(move g)
+    v.on_click(msg)
+    body(mut v)
+}
+
+/// Clickable cell (fixed-size variant of `click_row`; same container-level
+/// attach order, same styles and body contract).
+pub fn click_cell<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    box: ui.Box,
+    move msg: Msg,
+    selected: bool,
+    styles: ClickStyles,
+    body: |mut ui.View<Msg>| -> ()
+) {
+    let st = if selected { v.style(styles.selected) } else { v.style(styles.rest) }
+    let b = ui.Box.with_style(box, st)
+    let g = v.open_col(key, b)
+    defer v.end(move g)
+    v.on_click(msg)
+    body(mut v)
+}
