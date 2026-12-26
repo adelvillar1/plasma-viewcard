@@ -675,6 +675,8 @@ test "headless click routing: every control centre and corner sends exactly its 
     // surface itself receives pointer input on empty panel space
     match w.rect_of(panel_id()) {
         .Some(pr) => {
+            assert std.f32.abs(pr.x - 90.0) < 0.01 && std.f32.abs(pr.y - 25.0) < 0.01
+            assert std.f32.abs(pr.w - 1100.0) < 0.01 && std.f32.abs(pr.h - 830.0) < 0.01
             let seq = probe_events(mut w, pr.x + pr.w * 0.5, pr.y + pr.h * 0.55)
             assert seq.starts_with("SurfaceDown(")
             assert seq.contains("SurfaceUp(")

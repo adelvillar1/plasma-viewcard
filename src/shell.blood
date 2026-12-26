@@ -123,15 +123,12 @@ pub fn draw_shell<Msg: std.Clone>(
     let ps = shell.panel_style
     let panel_st = v.style(ui.Style { overlay: true, blocks_input: true, clip_children: true, ..ps })
     let root = v.open_stack(key.clone(), ui.Box { style: scrim_st, w: .Fill, h: .Fill })
-    defer v.end(move root)
     v.rect("${key}_scrim", ui.Box { style: backdrop_st, w: .Fill, h: .Fill })
     v.on_click(close_msg.clone())
     v.decorative()
     let center = v.open_col("${key}_center", ui.Box.fill())
-    defer v.end(move center)
     v.spacer("${key}_top", .Fixed { pt: 0.0 }, .Fill)
     let middle = v.open_row("${key}_middle", ui.Box { h: .Hug })
-    defer v.end(move middle)
     v.spacer("${key}_left", .Fill, .Fixed { pt: 0.0 })
     let panel_box = ui.Box {
         style: panel_st,
@@ -139,9 +136,14 @@ pub fn draw_shell<Msg: std.Clone>(
         h: .Fixed { pt: shell.panel_h }
     }
     let panel_group = v.open_stack("${key}_panel", panel_box)
-    defer v.end(move panel_group)
     v.key(.Escape, ui.Mods {}, close_msg.clone())
     body(mut v)
+    v.end(move panel_group)
+    v.spacer("${key}_right", .Fill, .Fixed { pt: 0.0 })
+    v.end(move middle)
+    v.spacer("${key}_bottom", .Fixed { pt: 0.0 }, .Fill)
+    v.end(move center)
+    v.end(move root)
 }
 
 /// Bordered info panel: fixed-width hug-height column with `gap: 3.0`; the

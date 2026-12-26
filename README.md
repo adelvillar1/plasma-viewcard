@@ -6,7 +6,7 @@ key/value info rows, segmented control, chips, clickable rows/cells with the
 correct `on_click` attach order, or a screen-space callout overlay (anchor
 markers, leaders, pills, chrome culling, candidate-slot declutter).
 
-Status: **v0.1.0** (Blood 0.0.19, macOS arm64). Adapter library over `ui`
+Status: **v0.1.1** (Blood 0.0.19, macOS arm64). Adapter library over `ui`
 (`Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks:
 ["blood_ui_live_relayout_cb"] }`), `geom` and `overlay` (pure layout uses
 `geom` types and `overlay.declutter` for chrome collisions). No app or domain
